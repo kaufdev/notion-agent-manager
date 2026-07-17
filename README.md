@@ -213,6 +213,7 @@ Rozszerzony kontekst musi więc uwzględnić pytania, na które użytkownik odpo
 | `Kontekst krótki` | Kilka słów o ostatniej rundzie/odpowiedzi |
 | `Checkpoint` | Krótkie zdanie o wykonanym kroku |
 | `Ostatnia aktualizacja` | Data wykonania handoffu |
+| `Zaparkowane` | Ręczne odłożenie karty; nie zmienia statusu agenta |
 
 ### Widoczne po otwarciu strony
 
@@ -286,14 +287,26 @@ Pi — centrum agentów
 
 Każda strona operacyjna zawiera dokładnie jeden linkowany widok tego samego data source. Dane nie są kopiowane.
 
-`Moja kolejka` pokazuje wyłącznie:
+`Moja kolejka` pokazuje wyłącznie aktywne, niezaparkowane karty:
 
 ```text
 Zamknięte = nie
+Zaparkowane = nie
 Status IN (Czeka na mnie, Zablokowane, Kod gotowy, Odpowiedź gotowa)
 ```
 
-Widok `Gotowe` zachowuje tę nazwę jako widok zbiorczy i filtruje `Zamknięte = nie` oraz oba statusy zakończenia pracy agenta: `Kod gotowy` i `Odpowiedź gotowa`. Widoki `Pracują` i `Gotowe` są galeriami compact po tym samym zestawie właściwości co `Moja kolejka`; `Archiwum` pozostaje listą i pokazuje `Zamknięte = tak`.
+Parking jest drugim linked view tego samego data source, umieszczonym pod separatorem `🅿 Parking`, z filtrem:
+
+```text
+Zamknięte = nie
+Zaparkowane = tak
+```
+
+Ręczne przełączenie `Zaparkowane` przenosi kartę między sekcjami. Przy nowej wiadomości w Pi rozszerzenie ustawia `Zaparkowane = nie`; samo otwarcie lub wznowienie sesji tego nie robi.
+
+Widok `Gotowe` zachowuje tę nazwę jako widok zbiorczy i filtruje `Zamknięte = nie`, `Zaparkowane = nie` oraz oba statusy zakończenia pracy agenta: `Kod gotowy` i `Odpowiedź gotowa`. Widoki `Pracują` i `Gotowe` również wykluczają zaparkowane karty; `Archiwum` pozostaje listą i pokazuje `Zamknięte = tak`.
+
+Publiczne Notion API potrafi dodać właściwość i zmienić istniejące filtry, ale nie potrafi utworzyć nowego saved view. Dlatego drugi linked view Parking trzeba utworzyć jednorazowo w Notion UI przez `/linked`, wybierając `Kolejka agentów Pi`, a następnie ustawić powyższy filtr.
 
 Sortowanie:
 

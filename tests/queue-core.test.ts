@@ -168,6 +168,7 @@ describe("queue counters", () => {
       { properties: { Zamknięte: { checkbox: false }, Status: { status: { name: "Agent pracuje" } } } },
       { properties: { Zamknięte: { checkbox: false }, Status: { status: { name: "Kod gotowy" } } } },
       { properties: { Zamknięte: { checkbox: true }, Status: { status: { name: "Kod gotowy" } } } },
+      { properties: { Zamknięte: { checkbox: false }, Zaparkowane: { checkbox: true }, Status: { status: { name: "Agent pracuje" } } } },
       { properties: { Zamknięte: { checkbox: false }, Status: { status: { name: "Nieznany" } } } },
       { properties: { Status: { status: { name: "Odpowiedź gotowa" } } } },
     ])).toEqual({
@@ -221,8 +222,11 @@ describe("Notion payload", () => {
     expect(create.parent).toEqual({ data_source_id: "data-source-1" });
     expect(create.properties).toHaveProperty("Priorytet");
     expect(create.properties).toHaveProperty("Zamknięte");
+    expect(create.properties).toHaveProperty("Zaparkowane");
     expect(update.properties).not.toHaveProperty("Priorytet");
     expect(update.properties).not.toHaveProperty("Zamknięte");
+    expect(update.properties).not.toHaveProperty("Zaparkowane");
+    expect(makeUpdatePropertiesBody(payload, { unpark: true }).properties).toMatchObject({ Zaparkowane: { checkbox: false } });
     expect(makeMarkdownUpdateBody(payload)).toEqual({
       type: "replace_content",
       replace_content: { new_str: expect.any(String) },

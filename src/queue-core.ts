@@ -328,6 +328,7 @@ export function notionProperties(payload: QueuePayload, includeUserDefaults = fa
   if (includeUserDefaults) {
     properties.Priorytet = { select: { name: "Średni" } };
     properties.Zamknięte = { checkbox: false };
+    properties.Zaparkowane = { checkbox: false };
   }
   return properties;
 }
@@ -396,7 +397,12 @@ export function makeQueryBody(sessionId: string): Record<string, unknown> {
 
 export function makeActiveQueueQueryBody(startCursor?: string): Record<string, unknown> {
   return {
-    filter: { property: "Zamknięte", checkbox: { equals: false } },
+    filter: {
+      and: [
+        { property: "Zamknięte", checkbox: { equals: false } },
+        { property: "Zaparkowane", checkbox: { equals: false } },
+      ],
+    },
     page_size: 100,
     ...(startCursor ? { start_cursor: startCursor } : {}),
   };
@@ -415,6 +421,7 @@ export function countActiveQueueStatuses(pages: readonly unknown[]): QueueStatus
   const counts: QueueStatusCounts = { ...EMPTY_QUEUE_STATUS_COUNTS };
   for (const page of pages) {
     if (propertyValue(page, "Zamknięte", "checkbox") !== false) continue;
+    if (propertyValue(page, "Zaparkowane", "checkbox") === true) continue;
     const status = propertyValue(page, "Status", "status");
     const name = status && typeof status === "object" && typeof (status as { name?: unknown }).name === "string"
       ? (status as { name: string }).name
@@ -536,8 +543,10 @@ export function makeCreateBody(payload: QueuePayload, dataSourceId: string): Rec
   };
 }
 
-export function makeUpdatePropertiesBody(payload: QueuePayload): Record<string, unknown> {
-  return { properties: notionProperties(payload, false) };
+export function makeUpdatePropertiesBody(payload: QueuePayload, options: { unpark?: boolean } = {}): Record<string, unknown> {
+  const properties = notionProperties(payload, false);
+  if (options.unpark) properties.Zaparkowane = { checkbox: false };
+  return { properties };
 }
 
 export function makeUpdateTitleBody(title: string): Record<string, unknown> {

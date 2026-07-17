@@ -297,7 +297,7 @@ export default async function agentQueueExtension(pi: ExtensionAPI): Promise<voi
     notify(ctx, `Agent Queue: ${state.lastError.slice(0, 180)}`, "error");
   }
 
-  async function ensurePage(ctx: ExtensionContext, payload: QueuePayload): Promise<void> {
+  async function ensurePage(ctx: ExtensionContext, payload: QueuePayload, options: { unpark?: boolean } = {}): Promise<void> {
     if (!state.sessionEligible) return;
     if (state.mode === "dry-run") {
       if (!state.notionPageId) state.notionPageId = "dry-run-page";
@@ -318,7 +318,7 @@ export default async function agentQueueExtension(pi: ExtensionAPI): Promise<voi
       state.notionPageId = await notion.createPage(payload);
       persist();
     } else {
-      await notion.updateProperties(state.notionPageId, payload);
+      await notion.updateProperties(state.notionPageId, payload, options);
     }
     await refreshCounters();
     state.lastPayload = payload;
@@ -444,9 +444,6 @@ export default async function agentQueueExtension(pi: ExtensionAPI): Promise<voi
     },
   });
 
-  // Do not leave the registered tool active before session_start establishes eligibility.
-  setQueueToolEnabled(false);
-
   pi.on("session_start", async (_event, ctx) => {
     const sessionManager = ctx.sessionManager as typeof ctx.sessionManager & { isPersisted?: () => boolean };
     const isPersisted = sessionManager.isPersisted?.() === true;
@@ -510,7 +507,9 @@ export default async function agentQueueExtension(pi: ExtensionAPI): Promise<voi
 
   pi.on("before_agent_start", async (event, _ctx) => {
     if (!state.sessionEligible) return;
-    if (event.prompt.trim()) state.pendingPrompt = event.prompt.trim();
+    if (event.prompt.trim() || event.images?.length) {
+      state.pendingPrompt = event.prompt.trim() || "Wiadomość z załącznikiem";
+    }
     if (state.mode === "off") return;
     return {
       systemPrompt: `${event.systemPrompt}\n\nPi Queue guidance: before your final response, call queue_handoff with the strict schema. title is a stable 3–10 word description of the main goal of the whole session, not the latest message; put the current round in shortContext and checkpoint. For waitingStatus, missing access/external dependencies => Zablokowane; required user decision/data/answer => Czeka na mnie; otherwise file creation/modification as the result => Kod gotowy; completed research/analysis/plan/review/explanation without file changes => Odpowiedź gotowa. Czeka na mnie and Zablokowane take precedence over ready statuses. The tool only records a handoff in this round; it does not write Notion or end the agent. Never add Rekomendacja, never include full tool output, and never use terminate for this handoff.`,
@@ -530,7 +529,7 @@ export default async function agentQueueExtension(pi: ExtensionAPI): Promise<voi
     }
     const payload = initialPayload(ctx, state.pendingPrompt, state.canonicalTitle);
     try {
-      await runSerial(() => ensurePage(ctx, payload));
+      await runSerial(() => ensurePage(ctx, payload, { unpark: true }));
     } catch (error) {
       await reportFailure(ctx, error);
     }

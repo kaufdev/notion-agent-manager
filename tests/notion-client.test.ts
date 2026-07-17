@@ -58,6 +58,15 @@ describe("Notion client", () => {
     expect(calls[1].url).toBe("https://api.notion.com/v1/pages/page-1/markdown");
   });
 
+  it("updates parked state without touching other page properties", async () => {
+    const calls: Call[] = [];
+    const client = basicClient(calls, () => okJson({}));
+    await client.updateProperties("page-1", payload, { unpark: true });
+    expect(JSON.parse(String(calls[0].init.body))).toEqual(expect.objectContaining({
+      properties: expect.objectContaining({ Zaparkowane: { checkbox: false } }),
+    }));
+  });
+
   it("updates only Nazwa when manually retitling", async () => {
     const calls: Call[] = [];
     const client = basicClient(calls, () => okJson({ id: "page-1" }));

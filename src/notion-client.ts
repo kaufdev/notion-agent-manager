@@ -152,8 +152,8 @@ export class NotionClient {
     return result.id;
   }
 
-  async updateProperties(pageId: string, payload: QueuePayload): Promise<void> {
-    await this.request(`/pages/${encodeURIComponent(pageId)}`, "PATCH", makeUpdatePropertiesBody(payload));
+  async updateProperties(pageId: string, payload: QueuePayload, options: { unpark?: boolean } = {}): Promise<void> {
+    await this.request(`/pages/${encodeURIComponent(pageId)}`, "PATCH", makeUpdatePropertiesBody(payload, options));
   }
 
   async updateStatus(pageId: string, status: QueuePayload["waitingStatus"]): Promise<void> {
