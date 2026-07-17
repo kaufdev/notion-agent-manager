@@ -24,7 +24,7 @@ Pełna rozmowa nadal znajduje się w sesji Pi. Notion przechowuje tylko skondens
 - po pokazaniu kompletnej odpowiedzi, kiedy użytkownik może już odpisać, karta jest aktualizowana;
 - statusy `Kod gotowy` i `Odpowiedź gotowa` oznaczają, że agent skończył swoją pracę; checkbox `Zamknięte` oznacza, że użytkownik skończył z kartą i przenosi ją do archiwum;
 - priorytet ustala przede wszystkim użytkownik;
-- specjalna obsługa forków, resume, awarii synchronizacji, worktree i subagentów nie należy obecnie do zakresu;
+- specjalna obsługa forków, awarii synchronizacji i worktree nie należy obecnie do zakresu; niepersistowane subagenty są świadomie pomijane przez Agent Queue;
 - integracja używa osobnego tokenu do prywatnego workspace Notion.
 
 ## Co już działa
