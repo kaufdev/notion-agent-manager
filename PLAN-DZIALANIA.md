@@ -137,16 +137,7 @@ security add-generic-password \
   -w
 ```
 
-Przed uruchomieniem Pi w danym terminalu:
-
-```bash
-export AGENT_QUEUE_NOTION_API_KEY="$(
-  security find-generic-password \
-    -a "$USER" \
-    -s "pi-agent-queue-notion" \
-    -w
-)"
-```
+Rozszerzenie najpierw sprawdza `AGENT_QUEUE_NOTION_API_KEY`, a przy jej braku odczytuje wpis `pi-agent-queue-notion` bezpośrednio z Keychain. Nie trzeba eksportować tokenu przed uruchomieniem Pi; mechanizm działa także po `/reload` w już uruchomionym procesie.
 
 #### Pidocker
 
@@ -653,7 +644,7 @@ Rozszerzenie zostało zainstalowane globalnie z lokalnego pakietu:
 pi install /Users/kaufdev/projects/agent-management-notion
 ```
 
-Od tej pory ładuje się automatycznie w nowych sesjach Pi. Po zmianach kodu lokalnego trzeba wykonać ponownie `pi install /Users/kaufdev/projects/agent-management-notion` albo użyć `/reload` w aktywnej sesji.
+Od tej pory ładuje się automatycznie we wszystkich sesjach Pi. Pakiet wskazuje bezpośrednio lokalny katalog, więc po zmianach kodu wystarczy użyć `/reload` w aktywnej sesji.
 
 Po zaakceptowaniu testu:
 

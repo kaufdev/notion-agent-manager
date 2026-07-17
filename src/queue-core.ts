@@ -25,6 +25,15 @@ export const EMPTY_QUEUE_STATUS_COUNTS: QueueStatusCounts = {
 export type QueueMode = "off" | "dry-run" | "live";
 export type SyncStatus = "synced" | "pending" | "error";
 
+/** Agent Queue only applies to sessions backed by a persisted session file. */
+export function isQueueSessionEligible(isPersisted: boolean): boolean {
+  return isPersisted === true;
+}
+
+export function shouldActivateQueueTool(sessionEligible: boolean, mode: QueueMode): boolean {
+  return sessionEligible && mode !== "off";
+}
+
 export interface HandoffInput {
   title: string;
   shortContext: string;

@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type, type Static } from "typebox";
+import { DEFAULT_KEYCHAIN_SERVICE, resolveNotionToken, type TokenSource } from "../src/queue-config.js";
 import {
   DEFAULT_DATA_SOURCE_ID,
   buildPayload,
@@ -16,6 +17,8 @@ import {
   migrateCanonicalTitle,
   normalizeHandoff,
   safeMode,
+  isQueueSessionEligible,
+  shouldActivateQueueTool,
   titleForInitialPayload,
   withCanonicalTitle,
   workingPayloadAfterUserQuestion,
@@ -66,6 +69,7 @@ interface RestoredState extends PersistedState {
 
 interface QueueConfig {
   token?: string;
+  tokenSource: TokenSource;
   dataSourceId: string;
   dataSourceFromEnv: boolean;
   queuePageId?: string;
@@ -77,6 +81,8 @@ interface QueueConfig {
 
 interface RuntimeState extends PersistedState {
   titleFinalized: boolean;
+  /** Set from SessionManager.isPersisted() at session_start; mode is not eligibility. */
+  sessionEligible: boolean;
   mode: QueueMode;
   syncStatus: SyncStatus;
   lastError?: string;
@@ -85,8 +91,8 @@ interface RuntimeState extends PersistedState {
   roundHandoff?: NormalizedHandoff;
 }
 
-function readConfig(): QueueConfig {
-  const token = process.env.AGENT_QUEUE_NOTION_API_KEY?.trim() || undefined;
+async function readConfig(): Promise<QueueConfig> {
+  const { token, source: tokenSource } = await resolveNotionToken();
   const dataSourceId = process.env.AGENT_QUEUE_NOTION_DATA_SOURCE_ID?.trim() || DEFAULT_DATA_SOURCE_ID;
   const dataSourceFromEnv = Boolean(process.env.AGENT_QUEUE_NOTION_DATA_SOURCE_ID?.trim());
   const queuePageId = process.env.AGENT_QUEUE_NOTION_QUEUE_PAGE_ID?.trim() || undefined;
@@ -94,6 +100,7 @@ function readConfig(): QueueConfig {
   const configuredInterval = Number.parseInt(process.env.AGENT_QUEUE_NOTION_COUNTERS_INTERVAL_MS ?? "60000", 10);
   return {
     token,
+    tokenSource,
     dataSourceId,
     dataSourceFromEnv,
     queuePageId,
@@ -109,7 +116,7 @@ function notify(ctx: ExtensionContext, message: string, level: "info" | "warning
 }
 
 function setStatus(ctx: ExtensionContext, state: RuntimeState): void {
-  const value = state.mode === "off"
+  const value = !state.sessionEligible || state.mode === "off"
     ? "off"
     : state.syncStatus === "error"
       ? `error${state.lastError ? `: ${state.lastError.slice(0, 42)}` : ""}`
@@ -205,10 +212,11 @@ function createPromiseQueue(): <T>(task: () => Promise<T>) => Promise<T> {
   };
 }
 
-export default function agentQueueExtension(pi: ExtensionAPI): void {
-  const config = readConfig();
+export default async function agentQueueExtension(pi: ExtensionAPI): Promise<void> {
+  const config = await readConfig();
   const state: RuntimeState = {
     titleFinalized: false,
+    sessionEligible: false,
     mode: config.mode,
     syncStatus: "synced",
     roundActive: false,
@@ -220,7 +228,7 @@ export default function agentQueueExtension(pi: ExtensionAPI): void {
   let counterContext: ExtensionContext | undefined;
 
   async function refreshCounters(): Promise<void> {
-    if (state.mode !== "live" || !notion) return;
+    if (!state.sessionEligible || state.mode !== "live" || !notion) return;
     // The queue page is discovered by title unless an explicit page override is set.
     // NotionClient also migrates legacy dashboards before updating the single callout.
     await notion.updateQueueCounters(config.queuePageId, config.countersBlockId);
@@ -234,10 +242,10 @@ export default function agentQueueExtension(pi: ExtensionAPI): void {
 
   const startCounterRefresh = (ctx: ExtensionContext): void => {
     stopCounterRefresh();
+    if (!state.sessionEligible || state.mode !== "live" || !notion || config.counterRefreshIntervalMs <= 0) return;
     counterContext = ctx;
-    if (state.mode !== "live" || !notion || config.counterRefreshIntervalMs <= 0) return;
     counterRefreshTimer = setInterval(() => {
-      if (!counterContext || state.mode !== "live") return;
+      if (!counterContext || !state.sessionEligible || state.mode !== "live") return;
       void runSerial(refreshCounters).catch((error) => {
         notify(counterContext as ExtensionContext, `Agent Queue: nie udało się odświeżyć liczników: ${formatError(error).slice(0, 160)}`, "warning");
       });
@@ -246,8 +254,12 @@ export default function agentQueueExtension(pi: ExtensionAPI): void {
   };
 
   const updateUi = (ctx: ExtensionContext): void => setStatus(ctx, state);
-  const persist = (): void => pi.appendEntry(STATE_ENTRY, persistedData(state));
+  const persist = (): void => {
+    if (!state.sessionEligible) return;
+    pi.appendEntry(STATE_ENTRY, persistedData(state));
+  };
   const restore = (ctx: ExtensionContext): void => {
+    if (!state.sessionEligible) return;
     const restored = currentBranchState(ctx);
     const titleState = migrateCanonicalTitle({
       canonicalTitle: restored.canonicalTitle,
@@ -271,12 +283,14 @@ export default function agentQueueExtension(pi: ExtensionAPI): void {
   };
   const setQueueToolEnabled = (enabled: boolean): void => {
     const active = pi.getActiveTools();
+    const shouldBeActive = enabled && shouldActivateQueueTool(state.sessionEligible, state.mode);
     const isActive = active.includes(TOOL_NAME);
-    if (enabled && !isActive) pi.setActiveTools([...active, TOOL_NAME]);
-    if (!enabled && isActive) pi.setActiveTools(active.filter((name) => name !== TOOL_NAME));
+    if (shouldBeActive && !isActive) pi.setActiveTools([...active, TOOL_NAME]);
+    if (!shouldBeActive && isActive) pi.setActiveTools(active.filter((name) => name !== TOOL_NAME));
   };
 
   async function reportFailure(ctx: ExtensionContext, error: unknown): Promise<void> {
+    if (!state.sessionEligible) return;
     state.syncStatus = "error";
     state.lastError = formatError(error).replaceAll(config.token ?? "\u0000", "[redacted]");
     updateUi(ctx);
@@ -284,6 +298,7 @@ export default function agentQueueExtension(pi: ExtensionAPI): void {
   }
 
   async function ensurePage(ctx: ExtensionContext, payload: QueuePayload): Promise<void> {
+    if (!state.sessionEligible) return;
     if (state.mode === "dry-run") {
       if (!state.notionPageId) state.notionPageId = "dry-run-page";
       await saveDryRun(config.dryRunFile, payload);
@@ -314,6 +329,7 @@ export default function agentQueueExtension(pi: ExtensionAPI): void {
   }
 
   async function syncFinal(ctx: ExtensionContext): Promise<void> {
+    if (!state.sessionEligible) return;
     const fallback = fallbackHandoff(finalAssistantMarkdown(ctx));
     const semanticHandoff = state.roundHandoff;
     let handoff = semanticHandoff ?? fallback;
@@ -374,6 +390,7 @@ export default function agentQueueExtension(pi: ExtensionAPI): void {
   }
 
   async function syncWaitingForUserQuestion(ctx: ExtensionContext, input: unknown): Promise<void> {
+    if (!state.sessionEligible) return;
     const title = state.canonicalTitle ?? state.lastPayload?.title ?? titleForInitialPayload(undefined, state.pendingPrompt ?? "Sesja Pi");
     const handoff = handoffForUserQuestion(input, title);
     const payload = buildPayload(
@@ -389,7 +406,7 @@ export default function agentQueueExtension(pi: ExtensionAPI): void {
   }
 
   async function syncWorkingAfterUserQuestion(ctx: ExtensionContext): Promise<void> {
-    if (!state.lastPayload) return;
+    if (!state.sessionEligible || !state.lastPayload) return;
     state.syncStatus = "pending";
     updateUi(ctx);
     await ensurePage(ctx, workingPayloadAfterUserQuestion(state.lastPayload));
@@ -412,6 +429,12 @@ export default function agentQueueExtension(pi: ExtensionAPI): void {
     parameters: handoffSchema,
     executionMode: "sequential",
     async execute(_toolCallId, params: HandoffToolInput) {
+      if (!state.sessionEligible || state.mode === "off") {
+        return {
+          content: [{ type: "text", text: "Queue Handoff jest wyłączony dla tej sesji." }],
+          details: undefined,
+        };
+      }
       const handoff = normalizeHandoff(params as HandoffInput);
       state.roundHandoff = handoff;
       return {
@@ -421,7 +444,30 @@ export default function agentQueueExtension(pi: ExtensionAPI): void {
     },
   });
 
+  // Do not leave the registered tool active before session_start establishes eligibility.
+  setQueueToolEnabled(false);
+
   pi.on("session_start", async (_event, ctx) => {
+    const sessionManager = ctx.sessionManager as typeof ctx.sessionManager & { isPersisted?: () => boolean };
+    const isPersisted = sessionManager.isPersisted?.() === true;
+    state.sessionEligible = isQueueSessionEligible(isPersisted);
+    if (!state.sessionEligible) {
+      stopCounterRefresh();
+      state.notionPageId = undefined;
+      state.lastPayload = undefined;
+      state.lastHandoff = undefined;
+      state.canonicalTitle = undefined;
+      state.titleFinalized = false;
+      state.syncStatus = "synced";
+      state.lastError = undefined;
+      state.pendingPrompt = undefined;
+      state.roundActive = false;
+      state.roundHandoff = undefined;
+      interactiveQuestionCalls.clear();
+      setQueueToolEnabled(false);
+      updateUi(ctx);
+      return;
+    }
     restore(ctx);
     state.roundActive = false;
     state.roundHandoff = undefined;
@@ -432,13 +478,13 @@ export default function agentQueueExtension(pi: ExtensionAPI): void {
     // Start only after session initialization. The guard in startCounterRefresh
     // keeps off/dry-run sessions completely local and timer-free.
     startCounterRefresh(ctx);
-    if (state.mode === "live" && notion) {
+    if (state.sessionEligible && state.mode === "live" && notion) {
       void runSerial(refreshCounters).catch((error) => {
         notify(ctx, `Agent Queue: nie udało się zainicjalizować liczników: ${formatError(error).slice(0, 160)}`, "warning");
       });
     }
     if (process.env.AGENT_QUEUE_MODE === "live" && state.mode !== "live") {
-      notify(ctx, "Agent Queue: AGENT_QUEUE_MODE=live wymaga AGENT_QUEUE_NOTION_API_KEY; pozostawiono tryb off.", "warning");
+      notify(ctx, `Agent Queue: tryb live wymaga AGENT_QUEUE_NOTION_API_KEY lub wpisu ${DEFAULT_KEYCHAIN_SERVICE} w macOS Keychain; pozostawiono tryb off.`, "warning");
     }
     if (state.mode !== "off" && !config.dataSourceFromEnv) {
       notify(ctx, `Agent Queue: używam domyślnego data source ID; ustaw AGENT_QUEUE_NOTION_DATA_SOURCE_ID, aby jawnie wskazać konfigurację.`, "warning");
@@ -446,15 +492,24 @@ export default function agentQueueExtension(pi: ExtensionAPI): void {
   });
 
   pi.on("session_tree", async (_event, ctx) => {
+    if (!state.sessionEligible) {
+      stopCounterRefresh();
+      setQueueToolEnabled(false);
+      updateUi(ctx);
+      return;
+    }
     restore(ctx);
     updateUi(ctx);
   });
 
   pi.on("session_shutdown", async () => {
     stopCounterRefresh();
+    state.sessionEligible = false;
+    setQueueToolEnabled(false);
   });
 
   pi.on("before_agent_start", async (event, _ctx) => {
+    if (!state.sessionEligible) return;
     if (event.prompt.trim()) state.pendingPrompt = event.prompt.trim();
     if (state.mode === "off") return;
     return {
@@ -463,7 +518,7 @@ export default function agentQueueExtension(pi: ExtensionAPI): void {
   });
 
   pi.on("agent_start", async (_event, ctx) => {
-    if (!state.pendingPrompt || state.mode === "off") return;
+    if (!state.sessionEligible || !state.pendingPrompt || state.mode === "off") return;
     if (!state.roundActive) state.roundHandoff = undefined;
     state.roundActive = true;
     state.syncStatus = "pending";
@@ -482,7 +537,7 @@ export default function agentQueueExtension(pi: ExtensionAPI): void {
   });
 
   pi.on("tool_call", async (event, ctx) => {
-    if (event.toolName !== "ask_user_question" || !state.roundActive || state.mode === "off") return;
+    if (!state.sessionEligible || event.toolName !== "ask_user_question" || !state.roundActive || state.mode === "off") return;
     interactiveQuestionCalls.add(event.toolCallId);
     try {
       await runSerial(() => syncWaitingForUserQuestion(ctx, event.input));
@@ -492,7 +547,7 @@ export default function agentQueueExtension(pi: ExtensionAPI): void {
   });
 
   pi.on("tool_result", async (event, ctx) => {
-    if (event.toolName !== "ask_user_question" || !interactiveQuestionCalls.delete(event.toolCallId) || state.mode === "off") return;
+    if (!state.sessionEligible || event.toolName !== "ask_user_question" || !interactiveQuestionCalls.delete(event.toolCallId) || state.mode === "off") return;
     try {
       await runSerial(() => syncWorkingAfterUserQuestion(ctx));
     } catch (error) {
@@ -501,7 +556,7 @@ export default function agentQueueExtension(pi: ExtensionAPI): void {
   });
 
   pi.on("agent_settled", async (_event, ctx) => {
-    if (!state.roundActive || state.mode === "off") return;
+    if (!state.sessionEligible || !state.roundActive || state.mode === "off") return;
     try {
       await runSerial(() => syncFinal(ctx));
     } catch (error) {
@@ -517,6 +572,10 @@ export default function agentQueueExtension(pi: ExtensionAPI): void {
   pi.registerCommand("queue-title", {
     description: "Show or set the stable session title (usage: /queue-title <new title>)",
     handler: async (args, ctx) => {
+      if (!state.sessionEligible) {
+        notify(ctx, "Agent Queue: ta sesja niepersistowana jest ignorowana.", "warning");
+        return;
+      }
       const rawTitle = args.trim();
       if (!rawTitle) {
         notify(ctx, `Agent Queue: ${state.canonicalTitle ?? "brak tytułu"}\nUżycie: /queue-title <nowy tytuł>`);
@@ -565,14 +624,22 @@ export default function agentQueueExtension(pi: ExtensionAPI): void {
   pi.registerCommand("queue-status", {
     description: "Show Agent Queue mode, sync status, and Notion page ID",
     handler: async (_args, ctx) => {
+      if (!state.sessionEligible) {
+        notify(ctx, "Agent Queue: ta sesja niepersistowana jest ignorowana.", "warning");
+        return;
+      }
       const source = config.dataSourceFromEnv ? "env" : "default";
-      notify(ctx, `Agent Queue\nrequested mode: ${process.env.AGENT_QUEUE_MODE ?? "(unset)"}\neffective mode: ${state.mode}\ntoken: ${config.token ? "present" : "missing"}\nsync: ${state.syncStatus}\npage: ${state.notionPageId ?? "(none)"}\ntitle: ${state.canonicalTitle ?? "(none)"}\ntitle finalized: ${state.titleFinalized ? "yes" : "no"}\ndata source: ${source}`);
+      notify(ctx, `Agent Queue\nrequested mode: ${process.env.AGENT_QUEUE_MODE ?? "(unset)"}\neffective mode: ${state.mode}\ntoken: ${config.token ? `present (${config.tokenSource})` : "missing"}\nsync: ${state.syncStatus}\npage: ${state.notionPageId ?? "(none)"}\ntitle: ${state.canonicalTitle ?? "(none)"}\ntitle finalized: ${state.titleFinalized ? "yes" : "no"}\ndata source: ${source}`);
     },
   });
 
   pi.registerCommand("queue-refresh", {
     description: "Refresh the Notion Agent pracuje dashboard callout now",
     handler: async (_args, ctx) => {
+      if (!state.sessionEligible) {
+        notify(ctx, "Agent Queue: ta sesja niepersistowana jest ignorowana.", "warning");
+        return;
+      }
       if (state.mode !== "live" || !notion) {
         notify(ctx, "Agent Queue: liczniki można odświeżyć tylko w trybie live.", "warning");
         return;
@@ -589,6 +656,10 @@ export default function agentQueueExtension(pi: ExtensionAPI): void {
   pi.registerCommand("queue-preview", {
     description: "Show the last compact queue handoff/payload",
     handler: async (_args, ctx) => {
+      if (!state.sessionEligible) {
+        notify(ctx, "Agent Queue: ta sesja niepersistowana jest ignorowana.", "warning");
+        return;
+      }
       const preview = state.lastPayload ?? state.lastHandoff;
       notify(ctx, preview
         ? JSON.stringify(preview, null, 2)
@@ -599,8 +670,14 @@ export default function agentQueueExtension(pi: ExtensionAPI): void {
   pi.registerCommand("queue-on", {
     description: "Enable live Agent Queue synchronization",
     handler: async (_args, ctx) => {
+      if (!state.sessionEligible) {
+        setQueueToolEnabled(false);
+        stopCounterRefresh();
+        notify(ctx, "Agent Queue: /queue-on nie działa dla sesji niepersistowanej.", "warning");
+        return;
+      }
       if (!config.token || !notion) {
-        notify(ctx, "Agent Queue: nie można włączyć live bez AGENT_QUEUE_NOTION_API_KEY.", "warning");
+        notify(ctx, `Agent Queue: nie można włączyć live bez AGENT_QUEUE_NOTION_API_KEY lub wpisu ${DEFAULT_KEYCHAIN_SERVICE} w macOS Keychain.`, "warning");
         return;
       }
       state.mode = "live";

@@ -308,10 +308,12 @@ Techniczna baza znajduje się pod `Dane — kolejka agentów`. Użytkownik może
 
 Integracja nie powinna używać ogólnego `NOTION_API_KEY`, jeżeli ten token służy innym projektom lub workspace'om.
 
-Normalny setup wymaga tylko dwóch zmiennych:
+Na macOS token należy zapisać w Keychain jako wpis `pi-agent-queue-notion`. Rozszerzenie najpierw sprawdza `AGENT_QUEUE_NOTION_API_KEY`, a gdy zmiennej brakuje, odczytuje ten wpis bezpośrednio z Keychain. Dzięki temu `/reload` działa również w procesie Pi uruchomionym przed ustawieniem zmiennej środowiskowej. W pidocker i na innych systemach token nadal jest przekazywany przez `AGENT_QUEUE_NOTION_API_KEY`.
+
+Jawna konfiguracja może używać dwóch zmiennych:
 
 ```text
-AGENT_QUEUE_NOTION_API_KEY
+AGENT_QUEUE_NOTION_API_KEY                # opcjonalna na macOS z wpisem Keychain
 AGENT_QUEUE_NOTION_DATA_SOURCE_ID
 ```
 
@@ -331,7 +333,7 @@ AGENT_QUEUE_NOTION_COUNTERS_INTERVAL_MS   # domyślnie 60000
 
 Override jest przydatny, gdy workspace zawiera kilka podobnie nazwanych stron albo callout ma pozostać w konkretnym miejscu. `AGENT_QUEUE_NOTION_COUNTERS_BLOCK_ID` może wskazywać obecny callout, szeroki legacy callout, legacy listę pięciu kolumn albo **pierwszy** `column_list` układu 3+2. Po migracji wskazane ID nie jest już potrzebne, bo klient zapamiętuje nowy callout; nie należy podawać drugiego rowu ani wewnętrznego calloutu. Normalny przepływ bez tej zmiennej sam odkrywa stronę. Token pozostaje oddzielony od ewentualnego firmowego lub projektowego `NOTION_API_KEY`.
 
-Należy utworzyć oddzielną integrację Notion, nadać jej dostęp wyłącznie do prywatnej bazy kolejki i użyć wygenerowanego tokenu jako `AGENT_QUEUE_NOTION_API_KEY`.
+Należy utworzyć oddzielną integrację Notion i nadać jej dostęp wyłącznie do prywatnej bazy kolejki. Na macOS token zapisuje się przez `scripts/save-notion-token.fish`; w środowiskach bez Keychain przekazuje się go jako `AGENT_QUEUE_NOTION_API_KEY`.
 
 Pidocker obsługuje dowolne nazwy sekretów zapisane wielkimi literami, więc można wykonać:
 
@@ -416,16 +418,18 @@ AGENT_QUEUE_MODE=dry-run AGENT_QUEUE_DRY_RUN_FILE=/tmp/pi-agent-queue.json \
   pi -e /Users/kaufdev/projects/agent-management-notion/extensions/agent-queue.ts
 ```
 
-Tryb live (token ustaw wcześniej w env, bez wypisywania go):
+Tryb live na macOS (token jest odczytywany z Keychain, więc nie trzeba eksportować go do powłoki):
 
 ```bash
+./scripts/save-notion-token.fish # tylko przy pierwszej konfiguracji
 export AGENT_QUEUE_MODE=live
 export AGENT_QUEUE_NOTION_DATA_SOURCE_ID=c574e43a-cef3-4876-b762-9508112c291f
-export AGENT_QUEUE_NOTION_API_KEY="$(security find-generic-password -a \"$USER\" -s pi-agent-queue-notion -w)"
 pi -e /Users/kaufdev/projects/agent-management-notion/extensions/agent-queue.ts
 ```
 
-Jeżeli token `AGENT_QUEUE_NOTION_API_KEY` jest dostępny, integracja domyślnie działa w trybie live. Można ją wyłączyć przez `AGENT_QUEUE_MODE=off`, a tryb lokalny ustawić przez `AGENT_QUEUE_MODE=dry-run`. Dostępne komendy to `/queue-status`, `/queue-preview`, `/queue-title <nowy tytuł>`, `/queue-on` i `/queue-off`. `/queue-title` bez argumentu pokazuje bieżący tytuł i sposób użycia. Dry-run zapisuje wyłącznie ostatni skondensowany payload do `AGENT_QUEUE_DRY_RUN_FILE` (domyślnie `~/.pi/agent-queue/last-payload.json`).
+Jeżeli token jest dostępny w `AGENT_QUEUE_NOTION_API_KEY` albo w macOS Keychain, integracja domyślnie działa w trybie live. Można ją wyłączyć przez `AGENT_QUEUE_MODE=off`, a tryb lokalny ustawić przez `AGENT_QUEUE_MODE=dry-run`. Dostępne komendy to `/queue-status`, `/queue-preview`, `/queue-title <nowy tytuł>`, `/queue-on` i `/queue-off`. `/queue-title` bez argumentu pokazuje bieżący tytuł i sposób użycia. Dry-run zapisuje wyłącznie ostatni skondensowany payload do `AGENT_QUEUE_DRY_RUN_FILE` (domyślnie `~/.pi/agent-queue/last-payload.json`).
+
+Eligibility jest niezależne od trybu: rozszerzenie działa wyłącznie w sesji z trwałym plikiem sesji Pi (`SessionManager.isPersisted()`). Sesje niepersistowane nie aktywują `queue_handoff`, nie wykonują requestów ani dry-run, a `/queue-on` pozostaje bezskuteczne.
 
 Instalacja jako pakiet Pi po lokalnej weryfikacji:
 
