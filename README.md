@@ -209,11 +209,7 @@ Rozszerzony kontekst musi więc uwzględnić pytania, na które użytkownik odpo
 |---|---|
 | `Nazwa` | Stały, kanoniczny cel całej sesji/zadania; po finalizacji zgodny z nazwą sesji Pi |
 | `Status` | Jeden z aktywnych statusów |
-| `Priorytet` | Wysoki, Średni albo Niski |
 | `Kontekst krótki` | Kilka słów o ostatniej rundzie/odpowiedzi |
-| `Checkpoint` | Krótkie zdanie o wykonanym kroku |
-| `Ostatnia aktualizacja` | Data wykonania handoffu |
-| `Zaparkowane` | Ręczne odłożenie karty; nie zmienia statusu agenta |
 
 ### Widoczne po otwarciu strony
 
@@ -414,7 +410,7 @@ MVP działa poprawnie, jeżeli:
 5. otwarta strona pokazuje skondensowany opis i tytuły wszystkich istotnych pytań/wątków;
 6. dziesięciopunktowe review daje dziesięć krótkich tytułów, a nie dziesięć długich opisów;
 7. karta jasno mówi, czego agent potrzebuje od użytkownika;
-8. priorytet i data są widoczne w kolejce;
+8. kafelek pokazuje nazwę, status i krótki kontekst;
 9. zakończone zadanie można usunąć z aktywnej kolejki;
 10. używany jest wyłącznie dedykowany token prywatnego workspace.
 

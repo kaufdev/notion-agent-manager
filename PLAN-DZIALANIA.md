@@ -318,10 +318,10 @@ Sprawdza:
 |---|---|---|---:|
 | `Nazwa` | title | pierwszy handoff / `/queue-title` | tak |
 | `Status` | status | agent | tak |
-| `Priorytet` | select | użytkownik | tak |
+| `Priorytet` | select | użytkownik | nie |
 | `Kontekst krótki` | rich text | agent, ostatnia runda | tak |
-| `Checkpoint` | rich text | agent | tak |
-| `Ostatnia aktualizacja` | date | rozszerzenie | tak |
+| `Checkpoint` | rich text | agent | nie |
+| `Ostatnia aktualizacja` | date | rozszerzenie | nie |
 | `Kontekst odpowiedzi` | rich text | agent | nie |
 | `Potrzebuje ode mnie` | rich text | agent | nie |
 | `Projekt` | rich text | rozszerzenie | nie |
@@ -357,11 +357,9 @@ AND Status IN (Czeka na mnie, Zablokowane, Kod gotowy, Odpowiedź gotowa)
 
 Karta compact, bez okładki. Widoczne:
 
+- nazwa;
 - status;
-- priorytet;
-- krótki kontekst;
-- checkpoint;
-- data.
+- krótki kontekst.
 
 Sortowanie:
 
@@ -764,7 +762,7 @@ System jest gotowy, jeżeli:
 - [x] `Moja kolejka` pokazuje cztery statusy uwagi użytkownika: oczekiwanie, blokadę i oba gotowe wyniki;
 - [x] `Pracują`, zbiorczy widok `Gotowe` i `Archiwum` działają osobno;
 - [ ] liczniki są zgodne z zawartością widoków — liczniki nie są jeszcze wdrożone;
-- [x] priorytet i data są widoczne na kafelku;
+- [x] nazwa, status i krótki kontekst są widoczne na kafelku;
 - [x] ręczny priorytet nie jest nadpisywany.
 
 ## Instalacja
