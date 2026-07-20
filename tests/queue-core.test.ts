@@ -7,6 +7,8 @@ import {
   formatQueueStatusCounters,
   finalizeCanonicalTitle,
   handoffForUserQuestion,
+  isQueueSessionEligible,
+  isSubagentSession,
   makeCreateBody,
   makeMarkdownUpdateBody,
   makeQueryBody,
@@ -30,7 +32,26 @@ const base = {
   waitingStatus: "Czeka na mnie" as const,
 };
 
- describe("handoff normalization", () => {
+ describe("session eligibility", () => {
+  it("accepts persisted main sessions but rejects subagent sessions", () => {
+    expect(isQueueSessionEligible(true)).toBe(true);
+    expect(isQueueSessionEligible(false)).toBe(false);
+    expect(isQueueSessionEligible(true, true)).toBe(false);
+  });
+
+  it("detects the pi-subagents child-session marker", () => {
+    expect(isSubagentSession([
+      { type: "session" },
+      { type: "custom", customType: "subagent-session", data: { agent: "reviewer" } },
+    ])).toBe(true);
+    expect(isSubagentSession([
+      { type: "custom", customType: "subagent-child" },
+    ])).toBe(false);
+    expect(isSubagentSession([])).toBe(false);
+  });
+});
+
+describe("handoff normalization", () => {
   it("normalizes status, short context, sentences, and topics", () => {
     const result = normalizeHandoff(base);
     expect(result.title).toBe("Naprawić **import** CSV");

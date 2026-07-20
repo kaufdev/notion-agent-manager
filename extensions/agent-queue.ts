@@ -18,6 +18,7 @@ import {
   normalizeHandoff,
   safeMode,
   isQueueSessionEligible,
+  isSubagentSession,
   shouldActivateQueueTool,
   titleForInitialPayload,
   withCanonicalTitle,
@@ -81,7 +82,7 @@ interface QueueConfig {
 
 interface RuntimeState extends PersistedState {
   titleFinalized: boolean;
-  /** Set from SessionManager.isPersisted() at session_start; mode is not eligibility. */
+  /** Set from session persistence and subagent metadata at session_start. */
   sessionEligible: boolean;
   mode: QueueMode;
   syncStatus: SyncStatus;
@@ -111,11 +112,17 @@ async function readConfig(): Promise<QueueConfig> {
   };
 }
 
+let activeContext: ExtensionContext | undefined;
+
 function notify(ctx: ExtensionContext, message: string, level: "info" | "warning" | "error" = "info"): void {
+  // Async work from the previous extension instance may finish after /reload.
+  // Its context is invalid and must never call the new runner's UI methods.
+  if (!activeContext || activeContext !== ctx) return;
   ctx.ui.notify(message, level);
 }
 
 function setStatus(ctx: ExtensionContext, state: RuntimeState): void {
+  if (!activeContext || activeContext !== ctx) return;
   const value = !state.sessionEligible || state.mode === "off"
     ? "off"
     : state.syncStatus === "error"
@@ -445,9 +452,11 @@ export default async function agentQueueExtension(pi: ExtensionAPI): Promise<voi
   });
 
   pi.on("session_start", async (_event, ctx) => {
+    activeContext = ctx;
     const sessionManager = ctx.sessionManager as typeof ctx.sessionManager & { isPersisted?: () => boolean };
     const isPersisted = sessionManager.isPersisted?.() === true;
-    state.sessionEligible = isQueueSessionEligible(isPersisted);
+    const isSubagent = isSubagentSession(ctx.sessionManager.getBranch());
+    state.sessionEligible = isQueueSessionEligible(isPersisted, isSubagent);
     if (!state.sessionEligible) {
       stopCounterRefresh();
       state.notionPageId = undefined;
@@ -499,7 +508,8 @@ export default async function agentQueueExtension(pi: ExtensionAPI): Promise<voi
     updateUi(ctx);
   });
 
-  pi.on("session_shutdown", async () => {
+  pi.on("session_shutdown", async (_event, ctx) => {
+    if (activeContext === ctx) activeContext = undefined;
     stopCounterRefresh();
     state.sessionEligible = false;
     setQueueToolEnabled(false);

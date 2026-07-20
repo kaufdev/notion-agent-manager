@@ -1,6 +1,6 @@
 {
   "name": "pi-agent-queue-notion",
-  "version": "0.1.0",
+  "version": "0.1.4",
   "description": "Pi extension that synchronizes one agent session with an existing Notion data source.",
   "type": "module",
   "keywords": ["pi-package"],

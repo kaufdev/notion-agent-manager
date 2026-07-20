@@ -26,8 +26,20 @@ export type QueueMode = "off" | "dry-run" | "live";
 export type SyncStatus = "synced" | "pending" | "error";
 
 /** Agent Queue only applies to sessions backed by a persisted session file. */
-export function isQueueSessionEligible(isPersisted: boolean): boolean {
-  return isPersisted === true;
+export function isQueueSessionEligible(isPersisted: boolean, isSubagent = false): boolean {
+  return isPersisted === true && isSubagent === false;
+}
+
+/**
+ * pi-subagents marks every child session with this custom entry. Keep this
+ * detection structural so persisted subagent sessions never create queue cards.
+ */
+export function isSubagentSession(entries: readonly unknown[]): boolean {
+  return entries.some((entry) => {
+    if (!entry || typeof entry !== "object") return false;
+    const value = entry as { type?: unknown; customType?: unknown };
+    return value.type === "custom" && value.customType === "subagent-session";
+  });
 }
 
 export function shouldActivateQueueTool(sessionEligible: boolean, mode: QueueMode): boolean {
